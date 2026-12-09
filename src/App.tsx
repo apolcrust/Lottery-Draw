@@ -103,6 +103,8 @@ function App() {
       return true;
     }
   });
+  const [durationText, setDurationText] = useState<string | null>(null);
+  const [participantSearch, setParticipantSearch] = useState("");
   const [verifyResult, setVerifyResult] = useState<{ checked: number; duplicateEntries: number; repeated: { name: string; numbers: number[] }[] } | null>(null);
   const [search, setSearch] = useState("");
   const [newName, setNewName] = useState("");
@@ -129,6 +131,7 @@ function App() {
   const receivedDataRef = useRef<AppData | null>(null);
   const receivedBroadcastRef = useRef(false);
   const lastSavedRef = useRef("");
+  const recentSavesRef = useRef<string[]>([]);
   const lastWinnerKeyRef = useRef<string | null>(null);
   const localDrawRef = useRef(false);
   const mountedRef = useRef(true);
@@ -374,6 +377,11 @@ function App() {
     setServerDrawing(row.isDrawing);
     setStorageError("");
     const incoming = row.data;
+    if (!initial && !row.isDrawing && recentSavesRef.current.includes(JSON.stringify(publicEventData(incoming)))) {
+      // This is just the echo of a change this device saved itself: nothing new to apply.
+      if (remoteRef.current && !remoteRef.current.winner) abortRemotePresentation();
+      return;
+    }
     const latest = incoming.winners[0];
     const key = winnerKey(latest);
     if (initial) {
@@ -527,13 +535,16 @@ function App() {
       });
     }
     const remoteClient = supabase;
-    if (remoteClient && eventId && isOperator && session?.user.id === eventOwnerId && !receivedRemoteData && !serverDrawing) {
+    if (remoteClient && eventId && session?.user.id === eventOwnerId && !receivedRemoteData && !serverDrawing) {
       const snapshot = JSON.stringify(publicEventData(data));
       if (snapshot === lastSavedRef.current) return;
       const ownerId = session.user.id;
       const saveTimer = window.setTimeout(() => {
         void (async () => {
           try {
+            // Remember this save: when the database echoes it back, applyRow ignores it so that anything
+            // typed since then (the title, the duration) is never overwritten by an older copy.
+            recentSavesRef.current = [...recentSavesRef.current.slice(-29), snapshot];
             await saveLotteryEventData(remoteClient, eventId, ownerId, data);
             lastSavedRef.current = snapshot;
             setStorageError("");
@@ -1316,6 +1327,11 @@ function App() {
     record.participant.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
 
   // Closes the duplicate-check pop-up with the Escape key. (Hooks must stay above the early returns below.)
+  // the participant search starts empty every time the Participants window is opened
+  useEffect(() => {
+    if (dialog !== "participants") setParticipantSearch("");
+  }, [dialog]);
+
   useEffect(() => {
     if (!verifyResult) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setVerifyResult(null); };
@@ -1458,6 +1474,18 @@ function App() {
     </section>
   </div>;
 
+  // search in the Participants window: by name (any part of it) or by number
+  const participantQuery = participantSearch.trim().toLocaleLowerCase();
+  const visibleParticipants = data.participants
+    .map((person, index) => ({ person, index }))
+    .filter(({ person }) => !participantQuery || person.name.toLocaleLowerCase().includes(participantQuery) ||
+      String(person.number) === participantQuery.replace(/^#/, "") || formatTicket(person.number) === participantQuery);
+  const highlightMatch = (name: string) => {
+    const at = participantQuery ? name.toLocaleLowerCase().indexOf(participantQuery) : -1;
+    if (at < 0) return name;
+    return <>{name.slice(0, at)}<mark>{name.slice(at, at + participantQuery.length)}</mark>{name.slice(at + participantQuery.length)}</>;
+  };
+
   const dialogs = dialog && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDialog(null); setCapturingShortcut(false); } }}>
     <section className={`dialog ${dialog === "participants" || dialog === "history" ? "dialog-wide" : ""}`} role="dialog" aria-modal="true">
       <header className="dialog-header"><div><span className="eyebrow">LOTTERY / BALL</span>
@@ -1499,8 +1527,20 @@ function App() {
               onClick={() => void removeDuplicateParticipantsFromList()}><Trash2 size={14} /> Remove duplicates</button>
           </div>
         </div>
+        {data.participants.length > 0 && <div className="participant-search">
+          <label className="override-search">
+            <Search size={16} aria-hidden="true" />
+            <input type="search" value={participantSearch} onChange={(event) => setParticipantSearch(event.target.value)}
+              placeholder="Search a name or number…" aria-label="Search participants" />
+          </label>
+          {participantQuery && <>
+            <span className="participant-search-count">{visibleParticipants.length} of {data.participants.length}</span>
+            <button className="text-button" type="button" onClick={() => setParticipantSearch("")}><X size={13} /> Clear</button>
+          </>}
+        </div>}
         {data.participants.length === 0 ? <div className="empty-state"><FileSpreadsheet size={22} /><p>No participants yet. Add names or import a spreadsheet.</p></div> :
-          <div className="participant-list">{data.participants.map((person, index) => <div className="participant-row" key={person.id}>
+          visibleParticipants.length === 0 ? <div className="empty-state"><Search size={22} /><p>No participant matches “{participantSearch.trim()}”.</p></div> :
+          <div className="participant-list">{visibleParticipants.map(({ person, index }: { person: Participant; index: number }) => <div className="participant-row" key={person.id}>
             <span className="row-index">{formatTicket(person.number)}</span>
             {isOperator ? <>
               <input aria-label={`Participant ${index + 1} name`} value={person.name} maxLength={100} disabled={drawLocked}
@@ -1508,7 +1548,7 @@ function App() {
               <input className="weight-input" type="number" min="0.01" max="1000" step="any" aria-label={`Weight for ${person.name}`} title="Draw weight (1 = normal)"
                 value={person.weight} disabled={drawLocked}
                 onChange={(event) => { const weight = Number(event.target.value); if (Number.isFinite(weight) && weight > 0 && weight <= 1000) updateParticipant(person.id, { weight }); }} />
-            </> : <span className="participant-row-name">{person.name}{person.weight > 1 && <small> ×{person.weight}</small>}</span>}
+            </> : <span className="participant-row-name">{highlightMatch(person.name)}{person.weight > 1 && <small> ×{person.weight}</small>}</span>}
             {isOperator && <button className={`icon-button exclude-icon${excludedSet.has(person.id) ? " is-on" : ""}`} disabled={drawLocked}
               title={excludedSet.has(person.id) ? "Excluded from the random draw. Click to include again" : "Exclude from the random draw"}
               aria-label={`${excludedSet.has(person.id) ? "Include" : "Exclude"} ${person.name} ${excludedSet.has(person.id) ? "in" : "from"} the random draw`}
@@ -1551,8 +1591,23 @@ function App() {
         <fieldset className="settings-fields" disabled={drawLocked}>
           <label className="setting-field"><span>Event title</span><input maxLength={60} value={data.settings.title} onChange={(event) => updateSettings({ title: event.target.value })} /></label>
           <label className="setting-field"><span>Drawing duration <small>seconds the balls are mixed before the reveal ({MIN_DURATION_SECONDS}–{MAX_DURATION_SECONDS})</small></span>
-            <input type="number" min={MIN_DURATION_SECONDS} max={MAX_DURATION_SECONDS} value={data.settings.duration}
-              onChange={(event) => updateSettings({ duration: Math.min(MAX_DURATION_SECONDS, Math.max(MIN_DURATION_SECONDS, Math.round(Number(event.target.value)) || MIN_DURATION_SECONDS)) })} /></label>
+            <input type="number" inputMode="numeric" min={MIN_DURATION_SECONDS} max={MAX_DURATION_SECONDS}
+              value={durationText ?? String(data.settings.duration)}
+              onChange={(event) => {
+                // keep exactly what is typed; apply it as soon as it is a valid number of seconds
+                setDurationText(event.target.value);
+                const seconds = Number(event.target.value);
+                if (event.target.value.trim() !== "" && Number.isInteger(seconds) && seconds >= MIN_DURATION_SECONDS && seconds <= MAX_DURATION_SECONDS) updateSettings({ duration: seconds });
+              }}
+              onBlur={() => {
+                // on leaving the field: an empty or out-of-range value is brought into range
+                if (durationText !== null) {
+                  const seconds = Math.round(Number(durationText));
+                  updateSettings({ duration: Number.isFinite(seconds) && durationText.trim() !== ""
+                    ? Math.min(MAX_DURATION_SECONDS, Math.max(MIN_DURATION_SECONDS, seconds)) : data.settings.duration });
+                  setDurationText(null);
+                }
+              }} /></label>
           <label className="setting-field"><span>Ball colors <small>comma-separated hex values</small></span><input value={customPalette}
             onChange={(event) => setCustomPalette(event.target.value)} onBlur={() => {
               const colors = customPalette.split(",").map((color) => color.trim()).filter((color) => /^#[0-9a-f]{6}$/i.test(color));

@@ -501,3 +501,17 @@ button:not(:disabled), select:not(:disabled), label.file-button { cursor: pointe
 .verify-list strong { color: #f0e5d6; font-size: 13px; }
 .verify-list span { color: #b3a58f; font-size: 11px; }
 .verify-actions { width: 100%; justify-content: center; margin-top: 20px; }
+
+/* ===== glowing LIVE DRAW dot ===== */
+.live-dot { width: 9px; height: 9px; background: #5fe08a; box-shadow: 0 0 6px 1px #5fe08acc, 0 0 14px 3px #5fe08a66; animation: live-glow 1.7s ease-in-out infinite; }
+@keyframes live-glow {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 5px 1px #5fe08aa6, 0 0 11px 2px #5fe08a4d; }
+  50% { transform: scale(1.18); box-shadow: 0 0 9px 3px #5fe08af2, 0 0 24px 8px #5fe08a80; }
+}
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* ===== participant search ===== */
+.participant-search { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+.participant-search .override-search { flex: 1; min-width: 0; }
+.participant-search-count { flex: none; color: #b9ad9b; font-size: 11px; white-space: nowrap; }
+.participant-row-name mark { padding: 1px 3px; border-radius: 4px; color: #17141a; background: #f0d28a; }

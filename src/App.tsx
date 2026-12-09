@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type * as XLSX from "xlsx";
 import {
-  Ban, Check, EyeOff, CircleHelp, Clock3, Copy, Download, FileSpreadsheet, Fullscreen, History, Keyboard,
+  Ban, Check, EyeOff, Shuffle, CircleHelp, Clock3, Copy, Download, FileSpreadsheet, Fullscreen, History, Keyboard,
   ListPlus, LoaderCircle, LockKeyhole, Plus, RotateCcw, Search, Settings2, ShieldCheck,
   Music, Sparkles, Trash2, Trophy, Upload, VolumeX, X,
 } from "lucide-react";
-import { pruneExcluded, selectWinner } from "./engine";
+import { pruneExcluded, selectWinner, shuffleAndRenumber  } from "./engine";
 import { ballColorFor, formatTicket } from "./ballColors";
 import { formatWinnerTime, winnersInDrawOrder } from "./winnerHistory";
 import { loadData, publicEventData, saveData, validateData } from "./storage";
@@ -920,6 +920,15 @@ function App() {
     return true;
   };
 
+  const shuffleParticipantList = () => {
+    if (drawLocked || rosterLocked || !canEditEvent || data.participants.length < 2) return;
+    setData((current) => {
+      const shuffled = shuffleAndRenumber(current.participants);
+      return { ...current, participants: shuffled, nextNumber: shuffled.length + 1 };
+    });
+    notify("Participant list shuffled and renumbered.");
+  };
+
   const clearParticipants = () => {
     if (drawLocked || rosterLocked || data.participants.length === 0) return;
     const count = data.participants.length;
@@ -1408,6 +1417,8 @@ function App() {
         {newNameAlreadyExists && <p className="duplicate-input-note" role="alert">That name is already in the draw.</p>}
         <div className="list-toolbar"><span>{data.participants.length} active participant{data.participants.length === 1 ? "" : "s"}</span>
           <div className="participant-file-actions">
+          {canEditEvent && <button className="button button-outline" type="button" disabled={drawLocked || rosterLocked || data.participants.length < 2}
+  onClick={shuffleParticipantList}><Shuffle size={14} /> Shuffle</button>}
             <button className="button button-outline" type="button" disabled={drawLocked || rosterLocked || !data.participants.length}
               onClick={clearParticipants}><Trash2 size={14} /> Clear participants</button>
             <label className={`button button-outline file-button${drawLocked || rosterLocked ? " is-disabled" : ""}`}><Upload size={14} /> Import Excel

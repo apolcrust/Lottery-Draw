@@ -101,3 +101,16 @@ export function removeParticipantById(participants: readonly Participant[], id: 
 export function consumeOverride(overrideId: string | null, selectedId: string): string | null {
   return overrideId === selectedId ? null : overrideId;
 }
+
+export function shuffleParticipants<T>(items: readonly T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = secureRandomInt(i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+export function shuffleAndRenumber(participants: readonly Participant[]): Participant[] {
+  return shuffleParticipants(participants).map((participant, index) => ({ ...participant, number: index + 1 }));
+}

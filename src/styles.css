@@ -487,3 +487,17 @@ button:not(:disabled), select:not(:disabled), label.file-button { cursor: pointe
 .exclude-chip-remove:hover:not(:disabled) { background: #6a3a35; color: #fff; }
 .exclude-chip-remove:disabled { opacity: .4; cursor: not-allowed; }
 .exclude-icon.is-on { color: #e99b92; border-color: #6a3a35; background: #2b1d1d; }
+
+/* ===== duplicate-check pop-up ===== */
+.verify-backdrop { z-index: 30; }
+.verify-dialog { width: min(440px, 100%); align-items: center; padding: 28px 26px 22px; text-align: center; }
+.verify-dialog h2 { margin: 12px 0 6px; color: #f0e5d6; font: 600 22px "Playfair Display", Georgia, serif; }
+.verify-summary { margin: 0; color: #a89f95; font-size: 13px; line-height: 1.5; }
+.verify-icon { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 50%; }
+.verify-icon.is-ok { color: #8fd09a; background: #18271c; box-shadow: 0 0 0 1px #3a5a41, 0 0 26px #3f8a5033; }
+.verify-icon.is-warning { color: #e8c27a; background: #2a2217; box-shadow: 0 0 0 1px #6f5530, 0 0 26px #c9923033; }
+.verify-list { width: 100%; max-height: 220px; overflow-y: auto; margin: 16px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.verify-list li { display: flex; flex-direction: column; gap: 2px; padding: 8px 11px; border: 1px solid #5d4a2d; border-radius: 8px; background: #231d16; }
+.verify-list strong { color: #f0e5d6; font-size: 13px; }
+.verify-list span { color: #b3a58f; font-size: 11px; }
+.verify-actions { width: 100%; justify-content: center; margin-top: 20px; }

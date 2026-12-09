@@ -240,6 +240,13 @@ export async function manageLotteryParticipants(
   return validateData(data, "shared event");
 }
 
+/** Shuffles the participant list on the server and renumbers it 1, 2, 3 ... from the top. */
+export async function shuffleLotteryParticipants(client: SupabaseClient, eventId: string): Promise<AppData> {
+  const { data, error } = await client.rpc("shuffle_lottery_participants", { p_event_id: eventId });
+  if (error) throw error;
+  return validateData(data, "shared event");
+}
+
 export interface LotteryEventUpdate {
   row: LotteryEventRow;
   /** Server commit time of this change, when Realtime provides it. Used to estimate clock skew. */

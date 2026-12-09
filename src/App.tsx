@@ -21,7 +21,7 @@ import { findDuplicateParticipantIds, normalizeParticipantName, removeDuplicateP
 import {
   beginLotteryDraw, cancelLotteryDraw, clearPendingDraw, createLotteryEvent, deleteLotteryEvent, errorText,
   fetchLotteryEvent, fetchOverride, finishLotteryDraw, importLotteryParticipants, listOwnedEvents, loadPendingDraw,
-  manageLotteryParticipants, saveLotteryEventData, savePendingDraw, setExcluded, setOverride, subscribeToLotteryEvent,
+  manageLotteryParticipants, saveLotteryEventData, shuffleLotteryParticipants, savePendingDraw, setExcluded, setOverride, subscribeToLotteryEvent,
   type LotteryEventRow, type OwnedEventSummary, type ParticipantAction,
 } from "./services/lotteryService";
 import type { Session } from "@supabase/supabase-js";
@@ -103,6 +103,7 @@ function App() {
       return true;
     }
   });
+  const [verifyResult, setVerifyResult] = useState<{ checked: number; duplicateEntries: number; repeated: { name: string; numbers: number[] }[] } | null>(null);
   const [search, setSearch] = useState("");
   const [newName, setNewName] = useState("");
   const [importBook, setImportBook] = useState<XLSX.WorkBook | null>(null);
@@ -920,12 +921,26 @@ function App() {
     return true;
   };
 
-  const shuffleParticipantList = () => {
-    if (drawLocked || rosterLocked || !canEditEvent || data.participants.length < 2) return;
-    setData((current) => {
-      const shuffled = shuffleAndRenumber(current.participants);
-      return { ...current, participants: shuffled, nextNumber: shuffled.length + 1 };
-    });
+  // Shuffles the list and renumbers it: the person who ends up first becomes number 1, and so on.
+  // On shared events the shuffle runs in the database, so it works from the audience page as well as the operator page.
+  const shuffleParticipantList = async () => {
+    if (drawLocked || rosterLocked || data.participants.length < 2) return;
+    if (useRpcRoster && supabase && eventId) {
+      setImportPending(true);
+      try {
+        adoptServerData(await shuffleLotteryParticipants(supabase, eventId));
+      } catch (error) {
+        notify(errorText(error, "The participant list could not be shuffled."), "error");
+        return;
+      } finally {
+        setImportPending(false);
+      }
+    } else {
+      setData((current) => {
+        const shuffled = shuffleAndRenumber(current.participants);
+        return { ...current, participants: shuffled, nextNumber: shuffled.length + 1 };
+      });
+    }
     notify("Participant list shuffled and renumbered.");
   };
 
@@ -968,12 +983,21 @@ function App() {
     notify(`Removed ${duplicateCount} duplicate participant entr${duplicateCount === 1 ? "y" : "ies"}.`);
   };
 
+  // "Verify names" opens a pop-up window with the result instead of a small notification.
   const verifyParticipantNames = () => {
-    if (duplicateParticipantIds.size === 0) {
-      notify("Verified: no duplicate participant names found.");
-    } else {
-      notify(`Found ${duplicateParticipantIds.size} duplicate participant entr${duplicateParticipantIds.size === 1 ? "y" : "ies"}.`, "error");
+    const groups = new Map<string, { name: string; numbers: number[] }>();
+    for (const person of data.participants) {
+      const key = normalizeParticipantName(person.name);
+      const group = groups.get(key);
+      if (group) group.numbers.push(person.number);
+      else groups.set(key, { name: person.name.trim(), numbers: [person.number] });
     }
+    const repeated = [...groups.values()].filter((group) => group.numbers.length > 1);
+    setVerifyResult({
+      checked: data.participants.length,
+      duplicateEntries: repeated.reduce((sum, group) => sum + group.numbers.length - 1, 0),
+      repeated,
+    });
   };
 
   const updateParticipant = (id: string, changes: Partial<Participant>) => {
@@ -1400,6 +1424,39 @@ function App() {
   const fullscreenButton = <button className="icon-button" title="Fullscreen" aria-label="Fullscreen" onClick={() => void toggleFullscreen()}>
     <Fullscreen size={18} /></button>;
 
+  useEffect(() => {
+    if (!verifyResult) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setVerifyResult(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [verifyResult]);
+
+  const verifyPopup = verifyResult && <div className="modal-backdrop verify-backdrop" role="presentation"
+    onMouseDown={(event) => { if (event.target === event.currentTarget) setVerifyResult(null); }}>
+    <section className="dialog verify-dialog" role="alertdialog" aria-modal="true" aria-labelledby="verify-title">
+      <div className={`verify-icon ${verifyResult.duplicateEntries ? "is-warning" : "is-ok"}`} aria-hidden="true">
+        {verifyResult.duplicateEntries ? <CircleHelp size={26} /> : <ShieldCheck size={26} />}
+      </div>
+      <h2 id="verify-title">{verifyResult.duplicateEntries
+        ? `${verifyResult.duplicateEntries} duplicate entr${verifyResult.duplicateEntries === 1 ? "y" : "ies"} found`
+        : "No duplicates found"}</h2>
+      <p className="verify-summary">{verifyResult.duplicateEntries
+        ? `${verifyResult.repeated.length} name${verifyResult.repeated.length === 1 ? " appears" : "s appear"} more than once in the list of ${verifyResult.checked} participants.`
+        : `All ${verifyResult.checked} participant name${verifyResult.checked === 1 ? " is" : "s are"} unique.`}</p>
+      {verifyResult.repeated.length > 0 && <ul className="verify-list">
+        {verifyResult.repeated.map((group: { name: string; numbers: number[] }) => <li key={group.name.toLocaleLowerCase()}>
+          <strong>{group.name}</strong>
+          <span>{group.numbers.length} times · numbers {group.numbers.map((number: number) => formatTicket(number)).join(", ")}</span>
+        </li>)}
+      </ul>}
+      <div className="dialog-actions verify-actions">
+        {verifyResult.duplicateEntries > 0 && <button className="button button-danger" disabled={drawLocked || rosterLocked}
+          onClick={() => { void removeDuplicateParticipantsFromList(); setVerifyResult(null); }}><Trash2 size={14} /> Remove duplicates</button>}
+        <button className="button button-primary" autoFocus onClick={() => setVerifyResult(null)}><Check size={15} /> OK</button>
+      </div>
+    </section>
+  </div>;
+
   const dialogs = dialog && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDialog(null); setCapturingShortcut(false); } }}>
     <section className={`dialog ${dialog === "participants" || dialog === "history" ? "dialog-wide" : ""}`} role="dialog" aria-modal="true">
       <header className="dialog-header"><div><span className="eyebrow">LOTTERY / BALL</span>
@@ -1417,8 +1474,8 @@ function App() {
         {newNameAlreadyExists && <p className="duplicate-input-note" role="alert">That name is already in the draw.</p>}
         <div className="list-toolbar"><span>{data.participants.length} active participant{data.participants.length === 1 ? "" : "s"}</span>
           <div className="participant-file-actions">
-          {canEditEvent && <button className="button button-outline" type="button" disabled={drawLocked || rosterLocked || data.participants.length < 2}
-  onClick={shuffleParticipantList}><Shuffle size={14} /> Shuffle</button>}
+          <button className="button button-outline" type="button" disabled={drawLocked || rosterLocked || data.participants.length < 2}
+            onClick={() => void shuffleParticipantList()}><Shuffle size={14} /> Shuffle</button>
             <button className="button button-outline" type="button" disabled={drawLocked || rosterLocked || !data.participants.length}
               onClick={clearParticipants}><Trash2 size={14} /> Clear participants</button>
             <label className={`button button-outline file-button${drawLocked || rosterLocked ? " is-disabled" : ""}`}><Upload size={14} /> Import Excel
@@ -1618,6 +1675,7 @@ function App() {
       <footer className="public-footer">Lottery Ball System - 2026</footer>
       {winnerOverlay}
       {dialogs}
+      {verifyPopup}
       {toastStack}
     </main>;
   }
@@ -1784,6 +1842,7 @@ function App() {
 
       {winnerOverlay}
       {dialogs}
+      {verifyPopup}
       {toastStack}
     </main>
   );

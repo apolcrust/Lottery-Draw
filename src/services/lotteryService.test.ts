@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  beginLotteryDraw, clearPendingDraw, fetchOverride, setExcluded, finishLotteryDraw, isNetworkError, loadPendingDraw, parseDrawTicket,
+  beginLotteryDraw, clearPendingDraw, shuffleLotteryParticipants, fetchOverride, setExcluded, finishLotteryDraw, isNetworkError, loadPendingDraw, parseDrawTicket,
   parseEventRow, retryDelayFromError, saveLotteryEventData, savePendingDraw, setOverride,
 } from "./lotteryService";
 import { DEFAULT_DATA, type AppData } from "../types";
@@ -125,6 +125,20 @@ describe("excluded participants (operator only)", () => {
     const result = await fetchOverride(fakeClient(vi.fn(), from), "evt");
     expect(result).toEqual({ overrideParticipantId: "p1", overrideActivated: true, excludedParticipantIds: ["p2", "p3"] });
     expect(from).toHaveBeenCalledWith("lottery_event_secrets");
+  });
+});
+
+describe("shuffling the shared participant list", () => {
+  it("calls the database function and returns the validated data", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: completed(), error: null });
+    const result = await shuffleLotteryParticipants(fakeClient(rpc), "evt");
+    expect(rpc).toHaveBeenCalledWith("shuffle_lottery_participants", { p_event_id: "evt" });
+    expect(result.winners).toHaveLength(1);
+  });
+
+  it("passes database errors on, such as a draw being in progress", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "Wait until the current draw has finished before shuffling participants." } });
+    await expect(shuffleLotteryParticipants(fakeClient(rpc), "evt")).rejects.toMatchObject({ message: expect.stringContaining("current draw") });
   });
 });
 

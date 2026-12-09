@@ -755,6 +755,58 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------------------------------
+-- 7b. shuffle_lottery_participants: shuffles the list and renumbers it 1, 2, 3 ... from the top
+-- ---------------------------------------------------------------------------------------------------
+
+create or replace function public.shuffle_lottery_participants(p_event_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_event public.lottery_events%rowtype;
+  v_data jsonb;
+  v_participants jsonb;
+begin
+  select * into v_event from public.lottery_events where id = p_event_id for update;
+  if not found then
+    raise exception 'Lottery event not found.';
+  end if;
+  if not (coalesce((v_event.data #>> '{settings,audienceCanManageRoster}')::boolean, true) or auth.uid() = v_event.owner_id) then
+    raise exception 'Only the event operator can change the participant list.';
+  end if;
+  if v_event.is_drawing then
+    raise exception 'Wait until the current draw has finished before shuffling participants.';
+  end if;
+  if pg_catalog.jsonb_typeof(v_event.data -> 'participants') <> 'array' then
+    raise exception 'The shared event participant list is invalid.';
+  end if;
+
+  -- random order, then number the new order 1, 2, 3 ...
+  select coalesce(
+    pg_catalog.jsonb_agg(
+      pg_catalog.jsonb_set(t.value, '{number}', pg_catalog.to_jsonb(t.new_number), true)
+      order by t.new_number
+    ),
+    '[]'::jsonb
+  )
+  into v_participants
+  from (
+    select p.value, pg_catalog.row_number() over (order by pg_catalog.random())::integer as new_number
+    from pg_catalog.jsonb_array_elements(v_event.data -> 'participants') as p(value)
+  ) as t;
+
+  v_data := pg_catalog.jsonb_set(v_event.data, '{participants}', v_participants, true);
+  v_data := pg_catalog.jsonb_set(v_data, '{nextNumber}', pg_catalog.to_jsonb(pg_catalog.jsonb_array_length(v_participants) + 1), true);
+
+  update public.lottery_events set data = v_data where id = p_event_id;
+
+  return v_data;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------------------------------
 -- 8. Operator-only functions: predetermined winner and cancelling a stuck draw
 -- ---------------------------------------------------------------------------------------------------
 
@@ -877,6 +929,7 @@ revoke all on function public.begin_lottery_draw(uuid) from public;
 revoke all on function public.finish_lottery_draw(uuid, uuid) from public;
 revoke all on function public.import_lottery_participants(uuid, text[], text, boolean, numeric[]) from public;
 revoke all on function public.manage_lottery_participants(uuid, text, text, text) from public;
+revoke all on function public.shuffle_lottery_participants(uuid) from public;
 revoke all on function public.set_lottery_override(uuid, text, boolean) from public;
 revoke all on function public.set_lottery_excluded(uuid, text[]) from public;
 revoke all on function public.cancel_lottery_draw(uuid) from public;
@@ -887,6 +940,7 @@ grant execute on function public.begin_lottery_draw(uuid) to anon, authenticated
 grant execute on function public.finish_lottery_draw(uuid, uuid) to anon, authenticated;
 grant execute on function public.import_lottery_participants(uuid, text[], text, boolean, numeric[]) to anon, authenticated;
 grant execute on function public.manage_lottery_participants(uuid, text, text, text) to anon, authenticated;
+grant execute on function public.shuffle_lottery_participants(uuid) to anon, authenticated;
 
 -- Operator-only: signed-in users only (and each function additionally checks event ownership).
 grant execute on function public.set_lottery_override(uuid, text, boolean) to authenticated;

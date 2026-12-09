@@ -1315,6 +1315,14 @@ function App() {
   const filteredWinners = winnersInDrawOrder(data.winners).filter((record) =>
     record.participant.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
 
+  // Closes the duplicate-check pop-up with the Escape key. (Hooks must stay above the early returns below.)
+  useEffect(() => {
+    if (!verifyResult) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setVerifyResult(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [verifyResult]);
+
   // ----- screens ------------------------------------------------------------------------------------------------------
   if (supabaseConfigurationError) {
     return <main className="cloud-shell"><section className="cloud-panel">
@@ -1423,13 +1431,6 @@ function App() {
 
   const fullscreenButton = <button className="icon-button" title="Fullscreen" aria-label="Fullscreen" onClick={() => void toggleFullscreen()}>
     <Fullscreen size={18} /></button>;
-
-  useEffect(() => {
-    if (!verifyResult) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setVerifyResult(null); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [verifyResult]);
 
   const verifyPopup = verifyResult && <div className="modal-backdrop verify-backdrop" role="presentation"
     onMouseDown={(event) => { if (event.target === event.currentTarget) setVerifyResult(null); }}>

@@ -1728,7 +1728,7 @@ function App() {
           </section>
         </aside>
       </section>
-      <footer className="public-footer">Lottery Ball System - 2026</footer>
+      <footer className="public-footer">Lucky Draw - 2026</footer>
       {winnerOverlay}
       {dialogs}
       {verifyPopup}

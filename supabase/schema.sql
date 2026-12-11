@@ -243,6 +243,25 @@ revoke all on function public.lottery_events_before_write() from public;
 revoke all on function public.lottery_events_after_insert() from public;
 revoke all on function public.lottery_events_after_update() from public;
 
+-- A name's "signature": only letters and digits count, so capitals, spaces, commas, dots, hyphens and the order of the
+-- words are ignored. "Mag-Atas, Jan Enmill" and "MAG ATAS JAN ENMILL" have the same signature.
+create or replace function public.lottery_name_signature(p_name text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when t.s = '' then pg_catalog.lower(pg_catalog.btrim(coalesce(p_name, ''))) else t.s end
+  from (
+    select coalesce(pg_catalog.string_agg(c, '' order by c), '') as s
+    from pg_catalog.regexp_split_to_table(
+      pg_catalog.lower(pg_catalog.regexp_replace(coalesce(p_name, ''), '[^[:alnum:]]', '', 'g')), ''
+    ) as c
+  ) as t;
+$$;
+
+revoke all on function public.lottery_name_signature(text) from public;
+
 -- The next permanent participant number for an event. Numbers never change and are never reused while the
 -- list exists, so a participant keeps the same number when other people are removed.
 create or replace function public.lottery_next_number(p_data jsonb)
@@ -596,11 +615,11 @@ begin
     from pg_catalog.generate_series(1, pg_catalog.cardinality(p_names)) as s(i)
   ), ranked as (
     select input.ordinal, input.person_name, input.person_weight,
-           pg_catalog.lower(input.person_name) as name_key,
-           pg_catalog.row_number() over (partition by pg_catalog.lower(input.person_name) order by input.ordinal) as repeat_number
+           public.lottery_name_signature(input.person_name) as name_key,
+           pg_catalog.row_number() over (partition by public.lottery_name_signature(input.person_name) order by input.ordinal) as repeat_number
     from input
   ), existing as (
-    select pg_catalog.lower(pg_catalog.btrim(e.value ->> 'name')) as name_key
+    select public.lottery_name_signature(e.value ->> 'name') as name_key
     from pg_catalog.jsonb_array_elements(v_existing) as e(value)
   )
   select coalesce(
@@ -697,9 +716,9 @@ begin
     if exists (
       select 1
       from pg_catalog.jsonb_array_elements(v_participants) as participant(value)
-      where pg_catalog.lower(pg_catalog.btrim(participant.value ->> 'name')) = pg_catalog.lower(v_name)
+      where public.lottery_name_signature(participant.value ->> 'name') = public.lottery_name_signature(v_name)
     ) then
-      raise exception 'That participant name is already in the draw.';
+      raise exception 'That participant name is already in the draw (the same name in a different format).';
     end if;
     if pg_catalog.jsonb_array_length(v_participants) >= 20000 then
       raise exception 'A lottery event can hold at most 20000 participants.';
@@ -736,7 +755,7 @@ begin
     into v_participants
     from (
       select p.value, p.ordinality,
-             pg_catalog.row_number() over (partition by pg_catalog.lower(pg_catalog.btrim(p.value ->> 'name')) order by p.ordinality) as repeat_number
+             pg_catalog.row_number() over (partition by public.lottery_name_signature(p.value ->> 'name') order by p.ordinality) as repeat_number
       from pg_catalog.jsonb_array_elements(v_data -> 'participants') with ordinality as p(value, ordinality)
     ) as t
     where t.repeat_number = 1;

@@ -17,7 +17,10 @@ import { WinnerAnnouncement } from "./components/WinnerAnnouncement";
 import { remainingMixMs, type MachinePhase } from "./machineTimeline";
 import { useOperatorShortcut } from "./operatorShortcut";
 import { supabase, supabaseConfigurationError } from "./supabaseClient";
-import { findDuplicateParticipantIds, normalizeParticipantName, removeDuplicateParticipants } from "./participants";
+import {
+  findDuplicateParticipantIds, findSimilarPairs, findSimilarParticipants, normalizeParticipantName, removeDuplicateParticipants,
+  type NameMatch, type SimilarPair,
+} from "./participants";
 import {
   beginLotteryDraw, cancelLotteryDraw, clearPendingDraw, createLotteryEvent, deleteLotteryEvent, errorText,
   fetchLotteryEvent, fetchOverride, finishLotteryDraw, importLotteryParticipants, listOwnedEvents, loadPendingDraw,
@@ -105,7 +108,12 @@ function App() {
   });
   const [durationText, setDurationText] = useState<string | null>(null);
   const [participantSearch, setParticipantSearch] = useState("");
-  const [verifyResult, setVerifyResult] = useState<{ checked: number; duplicateEntries: number; repeated: { name: string; numbers: number[] }[] } | null>(null);
+  const [verifyResult, setVerifyResult] = useState<{
+    checked: number; duplicateEntries: number; repeated: { name: string; numbers: number[] }[];
+    similar: SimilarPair[]; similarSkipped: boolean;
+  } | null>(null);
+  const [operatorPromptOpen, setOperatorPromptOpen] = useState(false);
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{ name: string; matches: NameMatch[]; blocked: boolean } | null>(null);
   const [search, setSearch] = useState("");
   const [newName, setNewName] = useState("");
   const [importBook, setImportBook] = useState<XLSX.WorkBook | null>(null);
@@ -890,13 +898,22 @@ function App() {
     }
   };
 
-  const addParticipant = async () => {
+  const addParticipant = async (confirmedSimilar = false) => {
     if (drawLocked || rosterLocked) return;
     const name = newName.trim();
     if (!name) return;
     if (!isOperator && newNameAlreadyExists) {
       notify("That participant name is already in the draw.", "error");
       return;
+    }
+    if (!confirmedSimilar) {
+      // The same name in a different format (capitals, commas, dots, word order) or one that looks very much like it:
+      // show a pop-up first instead of silently adding a second copy.
+      const matches = findSimilarParticipants(name, data.participants);
+      if (matches.length > 0) {
+        setDuplicatePrompt({ name, matches, blocked: !isOperator && matches.some((match) => match.kind === "same") });
+        return;
+      }
     }
     if (useRpcRoster) {
       try {
@@ -1004,10 +1021,13 @@ function App() {
       else groups.set(key, { name: person.name.trim(), numbers: [person.number] });
     }
     const repeated = [...groups.values()].filter((group) => group.numbers.length > 1);
+    const { pairs, skipped } = findSimilarPairs(data.participants);
     setVerifyResult({
       checked: data.participants.length,
       duplicateEntries: repeated.reduce((sum, group) => sum + group.numbers.length - 1, 0),
       repeated,
+      similar: pairs,
+      similarSkipped: skipped,
     });
   };
 
@@ -1245,6 +1265,17 @@ function App() {
     }
   };
 
+  // Settings can only be changed by the event's operator. On a device that is not signed in (for example a second
+  // screen opened with the audience link) the button stays visible and asks for the operator sign-in first.
+  const openSettings = () => {
+    if (supabase && !isOwner) {
+      setMagicLinkSent(false);
+      setOperatorPromptOpen(true);
+      return;
+    }
+    setDialog("settings");
+  };
+
   const operatorUrl = (id: string) => {
     const url = new URL(import.meta.env.BASE_URL, window.location.origin);
     url.searchParams.set("view", "operator");
@@ -1331,6 +1362,20 @@ function App() {
   useEffect(() => {
     if (dialog !== "participants") setParticipantSearch("");
   }, [dialog]);
+
+  useEffect(() => {
+    if (!operatorPromptOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOperatorPromptOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [operatorPromptOpen]);
+
+  useEffect(() => {
+    if (!duplicatePrompt) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setDuplicatePrompt(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [duplicatePrompt]);
 
   useEffect(() => {
     if (!verifyResult) return;
@@ -1451,25 +1496,91 @@ function App() {
   const verifyPopup = verifyResult && <div className="modal-backdrop verify-backdrop" role="presentation"
     onMouseDown={(event) => { if (event.target === event.currentTarget) setVerifyResult(null); }}>
     <section className="dialog verify-dialog" role="alertdialog" aria-modal="true" aria-labelledby="verify-title">
-      <div className={`verify-icon ${verifyResult.duplicateEntries ? "is-warning" : "is-ok"}`} aria-hidden="true">
-        {verifyResult.duplicateEntries ? <CircleHelp size={26} /> : <ShieldCheck size={26} />}
+      <div className={`verify-icon ${verifyResult.duplicateEntries || verifyResult.similar.length ? "is-warning" : "is-ok"}`} aria-hidden="true">
+        {verifyResult.duplicateEntries || verifyResult.similar.length ? <CircleHelp size={26} /> : <ShieldCheck size={26} />}
       </div>
       <h2 id="verify-title">{verifyResult.duplicateEntries
         ? `${verifyResult.duplicateEntries} duplicate entr${verifyResult.duplicateEntries === 1 ? "y" : "ies"} found`
-        : "No duplicates found"}</h2>
+        : verifyResult.similar.length ? "Possible duplicates found" : "No duplicates found"}</h2>
       <p className="verify-summary">{verifyResult.duplicateEntries
-        ? `${verifyResult.repeated.length} name${verifyResult.repeated.length === 1 ? " appears" : "s appear"} more than once in the list of ${verifyResult.checked} participants.`
-        : `All ${verifyResult.checked} participant name${verifyResult.checked === 1 ? " is" : "s are"} unique.`}</p>
+        ? `${verifyResult.repeated.length} name${verifyResult.repeated.length === 1 ? " appears" : "s appear"} more than once in the list of ${verifyResult.checked} participants (capitals, commas, dots and word order are ignored).`
+        : verifyResult.similar.length
+          ? `No identical names, but ${verifyResult.similar.length} pair${verifyResult.similar.length === 1 ? " looks" : "s look"} like the same person written differently. Please check ${verifyResult.similar.length === 1 ? "it" : "them"} below.`
+          : `All ${verifyResult.checked} participant name${verifyResult.checked === 1 ? " is" : "s are"} unique.`}</p>
       {verifyResult.repeated.length > 0 && <ul className="verify-list">
         {verifyResult.repeated.map((group: { name: string; numbers: number[] }) => <li key={group.name.toLocaleLowerCase()}>
           <strong>{group.name}</strong>
           <span>{group.numbers.length} times · numbers {group.numbers.map((number: number) => formatTicket(number)).join(", ")}</span>
         </li>)}
       </ul>}
+      {verifyResult.similar.length > 0 && <>
+        <div className="verify-subtitle">Possibly the same person ({verifyResult.similar.length})</div>
+        <ul className="verify-list verify-similar-list">
+          {verifyResult.similar.slice(0, 40).map((pair: SimilarPair) => <li key={`${pair.a.id}-${pair.b.id}`}>
+            <span><b>{formatTicket(pair.a.number)}</b> {pair.a.name}</span>
+            <span><b>{formatTicket(pair.b.number)}</b> {pair.b.name}</span>
+          </li>)}
+        </ul>
+        {verifyResult.similar.length > 40 && <p className="verify-summary">… and {verifyResult.similar.length - 40} more.</p>}
+        <p className="verify-hint">To remove one, search its name in the list and use the trash icon.</p>
+      </>}
+      {verifyResult.similarSkipped && <p className="verify-hint">The list is very large, so only identical names were checked.</p>}
       <div className="dialog-actions verify-actions">
         {verifyResult.duplicateEntries > 0 && <button className="button button-danger" disabled={drawLocked || rosterLocked}
           onClick={() => { void removeDuplicateParticipantsFromList(); setVerifyResult(null); }}><Trash2 size={14} /> Remove duplicates</button>}
         <button className="button button-primary" autoFocus onClick={() => setVerifyResult(null)}><Check size={15} /> OK</button>
+      </div>
+    </section>
+  </div>;
+
+  const operatorPopup = operatorPromptOpen && <div className="modal-backdrop verify-backdrop" role="presentation"
+    onMouseDown={(event) => { if (event.target === event.currentTarget) setOperatorPromptOpen(false); }}>
+    <section className="dialog verify-dialog" role="dialog" aria-modal="true" aria-labelledby="operator-title">
+      <div className="verify-icon is-warning" aria-hidden="true"><LockKeyhole size={24} /></div>
+      <h2 id="operator-title">Operator sign-in</h2>
+      {session && !isOwner ? <>
+        <p className="verify-summary">You are signed in as {session.user.email}, but this account is not the operator of this event. Sign out and sign in with the operator email to change the settings.</p>
+        <div className="dialog-actions verify-actions">
+          <button className="button button-outline" onClick={() => void signOutOperator()}>Sign out</button>
+          <button className="button button-primary" autoFocus onClick={() => setOperatorPromptOpen(false)}>Close</button>
+        </div>
+      </> : magicLinkSent ? <>
+        <p className="verify-summary">Check the inbox of {authEmail.trim()} and open the sign-in link <strong>on this device</strong>. You will come back to this screen and the Settings button will open normally.</p>
+        <div className="dialog-actions verify-actions">
+          <button className="button button-primary" autoFocus onClick={() => setOperatorPromptOpen(false)}><Check size={15} /> OK</button>
+        </div>
+      </> : <>
+        <p className="verify-summary">Settings can only be changed by the event operator. Enter the operator email and we will send a sign-in link for this device.</p>
+        <form className="verify-form" onSubmit={(event) => void sendMagicLink(event)}>
+          <label className="setting-field"><span>Operator email</span>
+            <input type="email" autoComplete="email" required autoFocus value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" /></label>
+          <div className="dialog-actions verify-actions">
+            <button type="button" className="button button-outline" onClick={() => setOperatorPromptOpen(false)}>Cancel</button>
+            <button className="button button-primary" disabled={operationPending || !authEmail.trim()}>{operationPending ? "Sending…" : "Email me a sign-in link"}</button>
+          </div>
+        </form>
+        {authLoading && <p className="verify-hint">Checking whether this device is already signed in…</p>}
+      </>}
+    </section>
+  </div>;
+
+  const duplicatePopup = duplicatePrompt && <div className="modal-backdrop verify-backdrop" role="presentation"
+    onMouseDown={(event) => { if (event.target === event.currentTarget) setDuplicatePrompt(null); }}>
+    <section className="dialog verify-dialog" role="alertdialog" aria-modal="true" aria-labelledby="duplicate-title">
+      <div className="verify-icon is-warning" aria-hidden="true"><CircleHelp size={26} /></div>
+      <h2 id="duplicate-title">{duplicatePrompt.blocked ? "This name is already on the list" : "This name may already be on the list"}</h2>
+      <p className="verify-summary">{duplicatePrompt.blocked
+        ? `“${duplicatePrompt.name}” is already there, written in a different format.`
+        : `“${duplicatePrompt.name}” looks like ${duplicatePrompt.matches.length === 1 ? "this entry" : "these entries"}:`}</p>
+      <ul className="verify-list">
+        {duplicatePrompt.matches.map((match: NameMatch) => <li key={match.participant.id}>
+          <strong>{formatTicket(match.participant.number)} · {match.participant.name}</strong>
+          <span>{match.kind === "same" ? "Same name, different format" : "Very similar name"}</span>
+        </li>)}
+      </ul>
+      <div className="dialog-actions verify-actions">
+        {!duplicatePrompt.blocked && <button className="button button-outline" onClick={() => { setDuplicatePrompt(null); void addParticipant(true); }}>Add anyway</button>}
+        <button className="button button-primary" autoFocus onClick={() => setDuplicatePrompt(null)}><Check size={15} /> {duplicatePrompt.blocked ? "OK" : "Don't add"}</button>
       </div>
     </section>
   </div>;
@@ -1618,7 +1729,7 @@ function App() {
           <label className="check-setting"><input type="checkbox" checked={data.settings.autoRemove} onChange={(event) => updateSettings({ autoRemove: event.target.checked })} /><span>Remove each winner from the active draw</span></label>
           <label className="check-setting"><input type="checkbox" checked={data.settings.confetti} onChange={(event) => updateSettings({ confetti: event.target.checked })} /><span>Celebrate winners with confetti</span></label>
           <label className="check-setting"><input type="checkbox" checked={data.settings.sound} onChange={(event) => updateSettings({ sound: event.target.checked })} /><span>Play sound effects</span></label>
-          {isOperator && supabase && <>
+          {(isOperator || isOwner) && supabase && <>
             <label className="check-setting"><input type="checkbox" checked={data.settings.audienceCanDraw} onChange={(event) => updateSettings({ audienceCanDraw: event.target.checked })} /><span>Allow anyone with the audience link to start a draw</span></label>
             <label className="check-setting"><input type="checkbox" checked={data.settings.audienceCanManageRoster} onChange={(event) => updateSettings({ audienceCanManageRoster: event.target.checked })} /><span>Allow anyone with the audience link to add, import and remove participants</span></label>
           </>}
@@ -1678,7 +1789,10 @@ function App() {
         </div>
         <div className="public-top-actions">
           {musicButton}
-          {(!supabase || isOwner) && <button className="button button-outline" disabled={drawLocked} onClick={() => setDialog("settings")}><Settings2 size={16} /> Settings</button>}
+          <button className="button button-outline" disabled={drawLocked} onClick={openSettings}
+            title={supabase && !isOwner ? "Operator sign-in required" : "Settings"}>
+            {supabase && !isOwner ? <LockKeyhole size={15} /> : <Settings2 size={16} />} Settings
+          </button>
           {fullscreenButton}
         </div>
       </header>
@@ -1728,10 +1842,12 @@ function App() {
           </section>
         </aside>
       </section>
-      <footer className="public-footer">Lucky Draw - 2026</footer>
+      <footer className="public-footer">Lottery Ball System - 2026</footer>
       {winnerOverlay}
       {dialogs}
       {verifyPopup}
+      {duplicatePopup}
+      {operatorPopup}
       {toastStack}
     </main>;
   }
@@ -1899,6 +2015,8 @@ function App() {
       {winnerOverlay}
       {dialogs}
       {verifyPopup}
+      {duplicatePopup}
+      {operatorPopup}
       {toastStack}
     </main>
   );

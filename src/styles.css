@@ -515,3 +515,13 @@ button:not(:disabled), select:not(:disabled), label.file-button { cursor: pointe
 .participant-search .override-search { flex: 1; min-width: 0; }
 .participant-search-count { flex: none; color: #b9ad9b; font-size: 11px; white-space: nowrap; }
 .participant-row-name mark { padding: 1px 3px; border-radius: 4px; color: #17141a; background: #f0d28a; }
+
+/* ===== possible-duplicate pop-ups ===== */
+.verify-subtitle { width: 100%; margin: 16px 0 6px; text-align: left; color: #e8c27a; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.verify-similar-list li { gap: 4px; }
+.verify-similar-list li span { color: #e4d8c4; font-size: 12px; line-height: 1.35; }
+.verify-similar-list li b { margin-right: 6px; color: #e8c27a; }
+.verify-hint { margin: 10px 0 0; color: #948b84; font-size: 11px; line-height: 1.45; }
+
+/* ===== operator sign-in pop-up on the audience screen ===== */
+.verify-form { width: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 16px; text-align: left; }

@@ -1729,7 +1729,7 @@ function App() {
           <label className="check-setting"><input type="checkbox" checked={data.settings.autoRemove} onChange={(event) => updateSettings({ autoRemove: event.target.checked })} /><span>Remove each winner from the active draw</span></label>
           <label className="check-setting"><input type="checkbox" checked={data.settings.confetti} onChange={(event) => updateSettings({ confetti: event.target.checked })} /><span>Celebrate winners with confetti</span></label>
           <label className="check-setting"><input type="checkbox" checked={data.settings.sound} onChange={(event) => updateSettings({ sound: event.target.checked })} /><span>Play sound effects</span></label>
-          {(isOperator || isOwner) && supabase && <>
+          {isOperator && supabase && <>
             <label className="check-setting"><input type="checkbox" checked={data.settings.audienceCanDraw} onChange={(event) => updateSettings({ audienceCanDraw: event.target.checked })} /><span>Allow anyone with the audience link to start a draw</span></label>
             <label className="check-setting"><input type="checkbox" checked={data.settings.audienceCanManageRoster} onChange={(event) => updateSettings({ audienceCanManageRoster: event.target.checked })} /><span>Allow anyone with the audience link to add, import and remove participants</span></label>
           </>}

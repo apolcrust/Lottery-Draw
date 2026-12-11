@@ -1818,7 +1818,7 @@ function App() {
           <section className="public-detail-card">
             <div className="public-card-heading"><div><span className="card-overline">IN THE MACHINE</span><h2>Participants</h2></div>
               <span className="public-count">{data.participants.length}</span></div>
-            {data.participants.length === 0 ? <p className="public-empty-copy">Add names to see them here and in the machine.</p> :
+            {data.participants.length === 0 ? :
               <ul className="public-participant-list">{data.participants.map((person) => <li key={person.id}>
                 <span className={`mini-ball mini-ball-sm digits-${Math.min(3, String(person.number).length)}`}
                   style={{ ["--ball-color" as string]: ballColorFor(data.settings.colors, person.number) }}><b>{formatTicket(person.number)}</b></span>
@@ -1831,7 +1831,7 @@ function App() {
           <section className="public-detail-card">
             <div className="public-card-heading"><div><span className="card-overline">DRAW RECORD</span><h2>Winner history</h2></div>
               <span className="public-count">{data.winners.length}</span></div>
-            {data.winners.length === 0 ? <p className="public-empty-copy">Winners will appear here after the first draw.</p> :
+            {data.winners.length === 0 ? :
               <ul className="public-winner-list" ref={winnerListRef}>{winnersInDrawOrder(data.winners).map((winner) => <li key={`${winner.drawNumber}-${winner.participant.id}-${winner.timestamp}`}>
                 <span className="history-rank" title="Draw order">{winner.drawNumber}</span>
                 <span className={`mini-ball digits-${Math.min(3, String(winner.ticketNumber).length)}`} title="Participant number"
